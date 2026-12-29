@@ -7,7 +7,7 @@
     "build": "node scripts/build.js",
     "start": "node scripts/serve.js",
     "test": "node --test",
-    "check": "node --check public/app.js && node --check public/visual.js && node --check public/audio.js && node --check public/video.js && node --check public/engine.js && node --check scripts/build.js"
+    "check": "node --check public/app.js && node --check public/visual.js && node --check public/style-match.js && node --check public/audio.js && node --check public/video.js && node --check public/engine.js && node --check scripts/build.js"
   },
   "dependencies": {
     "pdfjs-dist": "4.10.38",

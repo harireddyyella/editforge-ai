@@ -1,7 +1,19 @@
-import {cp,mkdir,rm} from 'node:fs/promises';
+import {cp,mkdir,rm,readdir,readFile,writeFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 const dest='dist';
 await rm(dest,{recursive:true,force:true});
 await cp('public',dest,{recursive:true});
+// Version local modules together so the browser never mixes old editor JS and new controls.
+const assets=(await readdir('public')).filter(n=>/\.(js|css|html)$/.test(n)).sort();
+const hash=createHash('sha256');
+for(const n of assets)hash.update(await readFile('public/'+n));
+const version=hash.digest('hex').slice(0,12);
+for(const n of assets){
+  if(n.endsWith('.css'))continue;
+  const path=dest+'/'+n;
+  const source=await readFile(path,'utf8');
+  await writeFile(path,source.replace(/(['"])(\.\/[\w-]+\.(?:js|css))\1/g,(_,quote,url)=>quote+url+'?v='+version+quote));
+}
 await mkdir(dest+'/vendor',{recursive:true});
 const copy=async(from,to)=>cp('node_modules/'+from,dest+'/vendor/'+to,{recursive:true});
 await copy('pdfjs-dist/build/pdf.mjs','pdf.mjs');

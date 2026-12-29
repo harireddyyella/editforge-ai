@@ -1,5 +1,6 @@
 import {$,toast,download,loadScript,canvasBlob} from './app.js';
 import {bounds,rect,clamp} from './engine.js';
+import {pdfFontStyle,fontCSS,matchPixels} from './style-match.js';
 let pdfjsPromise,pdfLibPromise,ocrPromise;
 async function pdfjs(){return pdfjsPromise??=import('./vendor/pdf.mjs').then(m=>{m.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdf.worker.mjs',import.meta.url).href;return m;}).catch(e=>{pdfjsPromise=null;throw e;});}
 async function pdfLib(){return pdfLibPromise??=loadScript('pdf-lib.min.js').then(()=>window.PDFLib).catch(e=>{pdfLibPromise=null;throw e;});}
@@ -28,19 +29,19 @@ function renderPage(p,canvas){
     const r=edit.region,filled=bounds(r,canvas.width,canvas.height,Math.max(1,Math.round(r.h*.06)));
     if(edit.mode==='blend'){const grad=ctx.createLinearGradient(0,filled.y,0,filled.y+Math.max(1,filled.h));grad.addColorStop(0,edit.top);grad.addColorStop(1,edit.bottom);ctx.fillStyle=grad;}else ctx.fillStyle=edit.background;
     ctx.fillRect(filled.x,filled.y,filled.w,filled.h);
-    if(edit.text.trim()){ctx.save();ctx.beginPath();ctx.rect(filled.x,filled.y,filled.w,filled.h);ctx.clip();ctx.fillStyle=edit.color;ctx.font=edit.weight+' '+edit.fontSize+'px '+edit.font;ctx.textBaseline='middle';const lines=edit.text.split('\n');const lh=edit.fontSize*1.12;lines.forEach((line,i)=>ctx.fillText(line,r.x,r.y+r.h/2+(i-(lines.length-1)/2)*lh,Math.max(1,r.w)));ctx.restore();}
+    if(edit.text.trim()){ctx.save();ctx.beginPath();ctx.rect(filled.x,filled.y,filled.w,filled.h);ctx.clip();ctx.fillStyle=edit.color;ctx.font=fontCSS({family:edit.font,weight:edit.weight,italic:edit.italic,fontSize:edit.fontSize});ctx.textBaseline='alphabetic';const lines=edit.text.split('\n'),lh=edit.fontSize*1.12;const baseline=Number.isFinite(edit.baseline)?edit.baseline:r.y+r.h*.79,anchor=Number.isFinite(edit.anchorX)?edit.anchorX:r.x;const maxWidth=Math.max(1,filled.x+filled.w-anchor);lines.forEach((line,i)=>{const yy=baseline+(i-(lines.length-1)/2)*lh;ctx.fillText(line,anchor,yy,maxWidth);if(edit.weight==='900'&&edit.font!=='Arial Black'&&edit.font!=='Impact'){ctx.strokeStyle=edit.color;ctx.lineJoin='round';ctx.lineWidth=edit.fontSize*.033;ctx.strokeText(line,anchor,yy,maxWidth);}});ctx.restore();}
   }return canvas;
 }
 function exampleImage(){
   const c=newCanvas(960,590),ctx=c.getContext('2d');ctx.fillStyle='#f8f5ee';ctx.fillRect(0,0,960,590);ctx.fillStyle='#243c37';ctx.fillRect(0,0,960,24);
   ctx.fillStyle='#dce6d5';ctx.fillRect(626,70,265,445);ctx.fillStyle='#bbcbb6';ctx.fillRect(656,104,205,410);ctx.fillStyle='#537269';ctx.beginPath();ctx.arc(762,272,86,0,Math.PI*2);ctx.fill();ctx.fillStyle='#edf1db';ctx.fillRect(690,342,145,111);
   const data=[['CREATIVE WORKSHOP',56,110,22,'700','#527366'],['Make room',55,244,74,'700','#243c37'],['for ideas.',55,331,74,'700','#243c37'],['Design • Learn • Create',58,414,28,'400','#52625a'],['Saturday, 10:00 AM',58,481,26,'700','#243c37']];
-  const regions=data.map(([text,x,y,size,weight,color])=>{ctx.font=weight+' '+size+'px Arial';ctx.fillStyle=color;ctx.fillText(text,x,y);return {text,x:x-2,y:y-size*.84,w:ctx.measureText(text).width+5,h:size*1.04,fontSize:size,weight};});
+  const regions=data.map(([text,x,y,size,weight,color])=>{ctx.font=weight+' '+size+'px Arial';ctx.fillStyle=color;ctx.fillText(text,x,y);return {text,x:x-2,y:y-size*.84,w:ctx.measureText(text).width+5,h:size*1.04,fontSize:size,weight,family:'Arial',italic:false,baseline:y,anchorX:x,known:true};});
   return page(c,regions);
 }
 async function renderPdfFile(file){
   const lib=await pdfjs(),raw=new Uint8Array(await file.arrayBuffer());
-  const task=lib.getDocument({data:raw,isEvalSupported:false,cMapUrl:new URL('./vendor/cmaps/',import.meta.url).href,cMapPacked:true,standardFontDataUrl:new URL('./vendor/standard_fonts/',import.meta.url).href});
+  const task=lib.getDocument({data:raw,isEvalSupported:false,fontExtraProperties:true,cMapUrl:new URL('./vendor/cmaps/',import.meta.url).href,cMapPacked:true,standardFontDataUrl:new URL('./vendor/standard_fonts/',import.meta.url).href});
   const doc=await task.promise;const pages=[];
   try{if(doc.numPages>15)throw Error('For this release, use PDFs of up to 15 pages.');for(let i=1;i<=doc.numPages;i++){
     const pg=await doc.getPage(i),natural=pg.getViewport({scale:1}),scale=Math.min(2,1700/Math.max(natural.width,natural.height)),view=pg.getViewport({scale}),c=newCanvas(Math.ceil(view.width),Math.ceil(view.height));
@@ -50,7 +51,7 @@ async function renderPdfFile(file){
       const m=lib.Util.transform(view.transform,item.transform),height=Math.hypot(m[2],m[3])||item.height*scale||10,w=item.width*scale,sty=text.styles[item.fontName]||{},ascent=typeof sty.ascent==='number'?sty.ascent:0.8;
       if(Math.abs(m[1])>Math.abs(m[0])*.2||w<1)continue;
       const r=bounds({x:m[4]-1,y:m[5]-height*ascent-1,w:w+2,h:height*1.18},c.width,c.height);
-      if(r.w>2&&r.h>2)regions.push({...r,text:item.str,fontSize:height,weight:'400'});
+      if(r.w>2&&r.h>2){let font={};try{font=pg.commonObjs.get(item.fontName)||{};}catch{}const style=pdfFontStyle(font,sty);regions.push({...r,text:item.str,fontSize:height,baseline:m[5],anchorX:m[4],...style});}
     }
     pages.push(page(c,regions,{w:natural.width,h:natural.height}));pg.cleanup();
   }}finally{await doc.destroy();}
@@ -67,7 +68,7 @@ export function initVisual(){
   const state={image:{pages:[],index:0,name:''},pdf:{pages:[],index:0,name:''}};let mode='image',selected=null,tool='select',busy=false,drag=null,token=0;
   const current=()=>state[mode],active=()=>current().pages[current().index],canvas=$('#visual-canvas'),holder=$('#canvas-holder'),regions=$('#regions');
   const status=msg=>$('#visual-status').textContent=msg;
-  const controls=['replacement','font-family','font-size','font-weight','text-color','bg-color','bg-mode','apply-text','clear-region'];
+  const controls=['replacement','font-family','font-size','font-weight','font-italic','text-color','bg-color','bg-mode','apply-text','clear-region'];
   function enable(on){for(const id of controls)$('#'+id).disabled=!on||busy;}
   function busySet(v){busy=v;for(const id of ['visual-upload','visual-demo','visual-empty-upload','visual-empty-demo','detect','visual-export','undo','redo','previous-page','next-page','remove-page','select-tool','region-tool'])$('#'+id).disabled=v;updateControls();}
   function updateControls(){const p=active();$('#visual-export').disabled=busy||!p;$('#export-page').disabled=busy||!p;$('#detect').disabled=busy||!p;$('#undo').disabled=busy||!p?.edits.length;$('#redo').disabled=busy||!p?.redo.length;$('#previous-page').disabled=busy||current().index===0;$('#next-page').disabled=busy||current().index>=current().pages.length-1;$('#remove-page').disabled=busy||current().pages.length<=1;enable(Boolean(selected&&p));}
@@ -79,7 +80,7 @@ export function initVisual(){
     updateControls();
   }
   function select(r){selected=r;const ctx=canvas.getContext('2d',{willReadFrequently:true}),s=sample(ctx,r),latest=[...active().edits].reverse().find(e=>e.region===r);
-    $('#replacement').value=latest?.text??r.text??'';$('#font-size').value=Math.round(clamp(latest?.fontSize??r.fontSize??r.h*.84,6,500));$('#font-family').value=latest?.font||'Arial';$('#font-weight').value=latest?.weight||r.weight||'400';$('#text-color').value=latest?.color??contrastColor(ctx,r,s.rgb);$('#bg-color').value=latest?.background??s.bg;$('#bg-mode').value=latest?.mode||'sample';$('#selection-help').textContent='Selected '+(r.text?'“'+r.text.slice(0,80)+'”':'custom region')+'. Adjust the replacement and apply.';drawRegions();updateControls();}
+    if(!latest&&!r.styleChecked){const guess=matchPixels(ctx,r,s.rgb,r.known?r:null);if(guess){if(!r.known){r.family=guess.family;r.weight=guess.weight;r.italic=guess.italic;r.fontSize=guess.fontSize;r.baseline=guess.baseline;r.anchorX=guess.anchorX;}else {if(r.weight==='400'&&guess.weight!=='400'&&guess.score>.57&&!/regular|roman|book|normal/i.test(r.sourceName||'')){r.weight=guess.weight;}if(!Number.isFinite(r.fontSize))r.fontSize=guess.fontSize;}}r.styleChecked=true;r.matched=Boolean(guess);}$('#replacement').value=latest?.text??r.text??'';$('#font-size').value=Math.round(clamp(latest?.fontSize??r.fontSize??r.h*.84,6,500));$('#font-family').value=latest?.font||r.family||'Arial';$('#font-weight').value=latest?.weight||r.weight||'400';$('#font-italic').checked=latest?.italic??r.italic??false;$('#text-color').value=latest?.color??contrastColor(ctx,r,s.rgb);$('#bg-color').value=latest?.background??s.bg;$('#bg-mode').value=latest?.mode||'sample';$('#selection-help').textContent='Selected '+(r.text?'“'+r.text.slice(0,80)+'”':'custom region')+'. '+(r.known?'PDF/sample font style matched.':r.matched?'Original style estimated from pixels.':'Adjust the style manually.');drawRegions();updateControls();}
   function clear(){selected=null;$('#replacement').value='';$('#selection-help').textContent='Detect text, select a region, or draw a custom region.';updateControls();}
   function setTool(t){tool=t;for(const [id,v] of [['select-tool','select'],['region-tool','region']]){$('#'+id).classList.toggle('selected',t===v);$('#'+id).setAttribute('aria-pressed',String(t===v));}holder.style.cursor=t==='region'?'crosshair':'default';drawRegions();}
   function setMode(next){if(mode===next)return;mode=next;token++;busySet(false);clear();setTool('select');
@@ -87,7 +88,7 @@ export function initVisual(){
     $('#visual-description').textContent=next==='pdf'?'Select existing PDF text or recognize a scan. Replace text and export pages.':'Select text, replace it, and refine the appearance.';
     $('#visual-empty h2').textContent=next==='pdf'?'Drop PDFs here':'Drop an image here';$('#visual-empty p').textContent=next==='pdf'?'PDF · select multiple files to combine':'PNG, JPEG or WebP';
     $('#visual-file').accept=next==='pdf'?'application/pdf,.pdf':'image/png,image/jpeg,image/webp';$('#visual-file').multiple=next==='pdf';
-    $('#visual-note').textContent=next==='pdf'?'Exports a flattened image-based PDF. Original text is visually replaced, but vector text, links and forms are not retained.':'Text is covered and redrawn. Font matching and background blending are approximate.';
+    $('#visual-note').textContent=next==='pdf'?'Exports a flattened image-based PDF. Original text is visually replaced, but vector text, links and forms are not retained.':'Text is covered and redrawn. Original typeface, weight and size are estimated automatically; adjust them if needed.';
     $('#visual-format').textContent=next==='pdf'?'PDF output · flattened pages':'Image output · '+($('#image-format').value==='image/jpeg'?'JPG':'PNG');status('Ready to edit');draw();}
   async function loadFiles(fileList){const files=[...fileList];if(busy||!files.length)return;const targetMode=mode,myToken=++token;busySet(true);status('Opening file…');
     try{let pages=[];if(files.some(f=>f.size>35*1024*1024))throw Error('Use files smaller than 35 MB.');
@@ -110,12 +111,12 @@ export function initVisual(){
   $('#detect').addEventListener('click',async()=>{if(busy||!active())return;const p=active(),myToken=++token;let worker;busySet(true);status('Loading local OCR model…');
     try{const lib=await ocrLib();worker=await lib.createWorker('eng',1,{workerPath:new URL('./vendor/worker.min.js',import.meta.url).href,corePath:new URL('./vendor/tesseract-core',import.meta.url).href,langPath:new URL('./vendor/tessdata',import.meta.url).href,logger:m=>{if(myToken===token)status(m.status+' '+Math.round((m.progress||0)*100)+'%');}});
       const scan=newCanvas(p.base.width,p.base.height);renderPage(p,scan);const result=await worker.recognize(scan,{}, {blocks:true});const list=[];
-      for(const b of result.data.blocks||[])for(const para of b.paragraphs||[])for(const line of para.lines||[]){const q=line.bbox;if(line.text?.trim()&&q)list.push({x:q.x0,y:q.y0,w:q.x1-q.x0,h:q.y1-q.y0,text:line.text.trim(),fontSize:(q.y1-q.y0)*.93,weight:'400'});}
-      if(myToken!==token)return;p.regions=list;clear();setTool('select');draw();status(list.length?'Found '+list.length+' text lines. Select one to edit.':'No text recognized; draw a region manually.');
+      for(const b of result.data.blocks||[])for(const para of b.paragraphs||[])for(const line of para.lines||[]){const q=line.bbox;if(line.text?.trim()&&q)list.push({x:q.x0,y:q.y0,w:q.x1-q.x0,h:q.y1-q.y0,text:line.text.trim()});}
+      if(myToken!==token)return;for(const region of list){const original=p.regions.find(o=>o.known&&o.text.trim()===region.text.trim()&&Math.abs(o.x-region.x)<Math.max(10,o.h)&&Math.abs(o.y-region.y)<Math.max(10,o.h));if(original){Object.assign(region,{family:original.family,weight:original.weight,italic:original.italic,known:true,fontSize:original.fontSize,baseline:original.baseline,anchorX:original.anchorX,sourceName:original.sourceName});}}p.regions=list;clear();setTool('select');draw();status(list.length?'Found '+list.length+' text lines. Select one to edit.':'No text recognized; draw a region manually.');
     }catch(e){if(myToken===token){toast('OCR error: '+e.message);status('OCR unavailable. Region selection still works.');}}finally{if(worker){await worker.terminate().catch(()=>{});}if(myToken===token)busySet(false);}
   });
   function apply(remove=false){if(!selected||busy||!active())return;const r=selected,p=active(),ctx=canvas.getContext('2d',{willReadFrequently:true}),s=sample(ctx,r),modeValue=$('#bg-mode').value,fontSize=clamp(Number($('#font-size').value)||20,6,500);
-    p.edits.push({region:r,text:remove?'':$('#replacement').value,color:$('#text-color').value,background:modeValue==='solid'?$('#bg-color').value:s.bg,top:s.top,bottom:s.bottom,font:$('#font-family').value,weight:$('#font-weight').value,fontSize,mode:modeValue});p.redo=[];if(!p.regions.includes(r))p.regions.push(r);draw();status(remove?'Text area cleared.':'Replacement applied.');}
+    p.edits.push({region:r,text:remove?'':$('#replacement').value,color:$('#text-color').value,background:modeValue==='solid'?$('#bg-color').value:s.bg,top:s.top,bottom:s.bottom,font:$('#font-family').value,weight:$('#font-weight').value,italic:$('#font-italic').checked,fontSize,baseline:r.baseline,anchorX:r.anchorX,mode:modeValue});p.redo=[];if(!p.regions.includes(r))p.regions.push(r);draw();status(remove?'Text area cleared.':'Replacement applied.');}
   $('#apply-text').addEventListener('click',()=>apply(false));$('#clear-region').addEventListener('click',()=>apply(true));$('#undo').addEventListener('click',()=>{const p=active();if(p?.edits.length){p.redo.push(p.edits.pop());clear();draw();status('Undo complete.');}});$('#redo').addEventListener('click',()=>{const p=active();if(p?.redo.length){p.edits.push(p.redo.pop());clear();draw();status('Redo complete.');}});
   $('#previous-page').addEventListener('click',()=>{if(current().index>0){current().index--;clear();draw();}});$('#next-page').addEventListener('click',()=>{if(current().index<current().pages.length-1){current().index++;clear();draw();}});$('#remove-page').addEventListener('click',()=>{if(current().pages.length>1&&confirm('Remove this page from the exported PDF?')){current().pages.splice(current().index,1);current().index=Math.min(current().index,current().pages.length-1);clear();draw();status('Page removed from draft.');}});
   async function exportFile(singlePage=false){const p=active(),target=mode,st=current(),myToken=token;if(!p||busy)return;busySet(true);status('Preparing export…');try{
