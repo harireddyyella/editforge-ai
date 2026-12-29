@@ -1,0 +1,51 @@
+name: Test and publish
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run check && npm test
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - name: Check built assets
+        run: |
+          test -s dist/index.html
+          test -s dist/vendor/pdf.worker.mjs
+          test -s dist/vendor/tessdata/eng.traineddata.gz
+          test -s dist/vendor/worker.min.js
+          test -s dist/audio-worker.js
+      - name: Build Docker image
+        run: docker build -t editforge-ai:ci .
+      - name: Smoke test
+        run: |
+          docker run -d --name editforge-ci -p 127.0.0.1:3000:3000 editforge-ai:ci
+          trap 'docker logs editforge-ci; docker rm -f editforge-ci' EXIT
+          curl --retry 15 --retry-all-errors --retry-delay 2 --max-time 5 --fail http://127.0.0.1:3000/
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: dist
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: test-build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {rect,bounds,time,validRange,trimChannel,fft,reduceNoise,processChannels,wav} from '../public/engine.js';
+test('bounds clamp drag selections to image dimensions',()=>{assert.deepEqual(rect(30,20,-4,140,100,80),{x:0,y:20,w:30,h:60});assert.deepEqual(bounds({x:0,y:0,w:20,h:30},15,25,3),{x:0,y:0,w:15,h:25});});
+test('audio ranges validate and trim correctly',()=>{assert.equal(validRange(0,2,2),true);assert.equal(validRange(2,1,2),false);assert.equal(validRange(0,3,2),false);assert.deepEqual([...trimChannel(Float32Array.from([0,1,2,3]),2,.5,1.5)],[1,2]);assert.equal(time(76),'1:16');});
+test('FFT inversion preserves samples',()=>{const data=[.4,0,.9,-.2,.1,.7,-.5,0],r=Float64Array.from(data),i=new Float64Array(8);fft(r,i);fft(r,i,true);assert.ok(data.every((v,j)=>Math.abs(v-r[j])<1e-10));});
+test('spectral noise reduction attenuates a stationary noise test signal',()=>{let seed=15;const a=Float32Array.from({length:16000},()=>{seed=(seed*1664525+1013904223)>>>0;return(seed/4294967296-.5)*.15;});const b=reduceNoise(a,.8);const rms=c=>Math.sqrt(c.reduce((s,x)=>s+x*x,0)/c.length);assert.equal(b.length,a.length);assert.ok(rms(b)<rms(a)*.7);assert.ok([...b].every(Number.isFinite));});
+test('zero noise intensity preserves sample values',()=>{const a=Float32Array.from([.2,-.8,.4]);assert.deepEqual(reduceNoise(a,0),a);});
+test('normalization and fade enforce intended output',()=>{const a=Float32Array.from({length:200},()=>.25);const [b]=processChannels([a],100,{start:0,end:2,noise:0,gain:1,fade:.1,normalize:true});assert.equal(b[0],0);assert.equal(b.at(-1),0);assert.ok(Math.abs(Math.max(...b)-.98)<1e-6);});
+test('WAV header and sample data are valid 16-bit stereo PCM',()=>{const bytes=wav([Float32Array.from([0,1]),Float32Array.from([-1,.5])],16000);const v=new DataView(bytes);assert.equal(bytes.byteLength,52);assert.equal(String.fromCharCode(...new Uint8Array(bytes,0,4)),'RIFF');assert.equal(v.getUint16(22,true),2);assert.equal(v.getUint32(24,true),16000);assert.equal(v.getInt16(46,true),-32768);assert.equal(v.getInt16(48,true),32767);});
